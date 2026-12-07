@@ -1,0 +1,99 @@
+{
+  "project": "ming-maritime-sample",
+  "title": "假如郑和舰队没有停航（示例时间轴）",
+  "track": "B",
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "themeLock": {
+    "style": "深海暗金战术沙盘 + 高对比红印章叙事 HUD",
+    "palette": ["#081422", "#1e2b3a", "#415a75", "#c9a43a", "#d7262e", "#e8eef5"]
+  },
+  "compliance": {
+    "basemapSource": "aourednik/historical-basemaps (1492) + world-atlas land-50m clipPath",
+    "modernBorderChecked": true,
+    "disclaimerIncluded": true
+  },
+  "audio": {
+    "mode": "procedural-synth",
+    "source": "public/soundtrack.wav",
+    "beatsFile": "src/beats.ts"
+  },
+  "scenes": [
+    {
+      "id": "S1",
+      "chapter": "序幕 · 史实锚点",
+      "startSec": 0.0,
+      "endSec": 24.0,
+      "type": "map",
+      "subject": "南京龙江船厂与七下西洋既定航线",
+      "action": "七条金色航线从刘家港依次向印度洋延伸并在 1433 年骤然熄灭",
+      "camera": "slow-push",
+      "title": "1433 · 宝船折返",
+      "subtitle": "THE FINAL VOYAGE",
+      "realityNote": "现实：1433年郑和病逝古里，朝廷下令禁海封港",
+      "components": ["TacticalMapHUD", "ImpactStampAndCitation"],
+      "beatFrames": [90, 450]
+    },
+    {
+      "id": "S2",
+      "chapter": "壹 · 历史分岔",
+      "startSec": 24.0,
+      "endSec": 58.0,
+      "type": "hud",
+      "subject": "史实禁海令 vs 架空海贸改制双卡对照",
+      "action": "地图压暗后左右分岔卡展开，财政与海税勾选清单逐条点亮",
+      "camera": "hold",
+      "title": "但如果 · 改制续航",
+      "subtitle": "THE DIVERGENCE OF 1435",
+      "realityNote": "现实：正统年间严申海禁，远洋造船技艺百年内断绝",
+      "components": ["DivergenceSplitCard", "PolicyChecklistCard"],
+      "beatFrames": [810, 1260]
+    },
+    {
+      "id": "S3",
+      "chapter": "贰 · 绕过好望角",
+      "startSec": 58.0,
+      "endSec": 116.0,
+      "type": "map",
+      "subject": "大明西洋舰队航迹与五大市舶司港口节点",
+      "action": "镜头沿东非海岸南移至好望角，左下终端实时滚动建港年份与贸易量",
+      "camera": "pan",
+      "title": "1452 · 连通两洋",
+      "subtitle": "CAPE OF GOOD HOPE",
+      "realityNote": "现实：葡萄牙迪亚士直至1488年才首次绕过好望角",
+      "components": ["TacticalMapHUD", "EventLogTerminal", "DualTrackTechTree"],
+      "beatFrames": [2100, 2940]
+    },
+    {
+      "id": "S4",
+      "chapter": "叁 · 全球海网高潮",
+      "startSec": 116.0,
+      "endSec": 156.0,
+      "type": "map",
+      "subject": "跨太平洋与大西洋全球黄金航网",
+      "action": "球面投影无缝旋转跨越日界线，金色航线合龙并触发四海通明红印",
+      "camera": "pull-back",
+      "title": "1520 · 四海通明",
+      "subtitle": "GLOBAL MARITIME NETWORK",
+      "realityNote": "现实：1522年麦哲伦船队完成人类首次环球航行",
+      "components": ["TacticalMapHUD", "AudioWaveformBar", "ImpactStampAndCitation"],
+      "beatFrames": [3900, 4440]
+    },
+    {
+      "id": "S5",
+      "chapter": "尾声 · 回落现实",
+      "startSec": 156.0,
+      "endSec": 180.0,
+      "type": "map",
+      "subject": "抽干饱和度的1840年珠江口暗色残图与熄灭航迹",
+      "action": "配乐骤停，金色航网逐条黯淡为灰蓝余烬，叠加史料引文与克制收束金句",
+      "camera": "hold",
+      "title": "海洋属于敢于启航者",
+      "subtitle": "HISTORY REMEMBERS THE VOYAGE",
+      "realityNote": "现实：1840年6月鸦片战争爆发 ｜ 史实引自《明实录》《瀛涯胜览》",
+      "components": ["ImpactStampAndCitation"],
+      "beatFrames": [4680]
+    }
+  ]
+}

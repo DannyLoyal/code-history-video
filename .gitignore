@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Rendered media & QA artifacts
+out/
+qa/
+stills/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.jpg
+*.jpeg
+*.png
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
