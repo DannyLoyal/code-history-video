@@ -1,4 +1,4 @@
-# 代码视觉组件库（Kit First）与量化验收手册（v1.1）
+# 代码视觉组件库（Kit First）与量化验收手册（v1.2）
 
 ## 一、10 大高转化可复用代码组件目录
 
@@ -51,16 +51,28 @@ python <skill>/scripts/check_timeline.py timeline.json
 - [ ] **防 PPT 与运镜红线**：无连续 3 镜推近（`slow-push / fast-push / slam`）；`title-card` 时长占比 `<= 30%`。
 - [ ] **可视物与克制字数**：每镜必填 `subject`（名词）与 `action`（动词）；主标题 `title` 有效字数 `<= 12` 字（超限黄灯）；最后一镜为纯黑 `title-card` 给黄灯提醒。
 
-### 2. 配音质检三件套（有中文人声/TTS 时必过）
-- [ ] **多音字替换表**：战国/古地名/将领名（吐蕃、龟兹、大宛、单于、长平、镐京、阿房宫、会稽、番禺 等）提前在 TTS 文本层做读音映射校验。
-- [ ] **Whisper 词级时间戳对齐**：每句文案与字幕/镜头切点误差 `< 0.25s`。
-- [ ] **响度与底噪检查**：全片集成响度 `-14 LUFS ~ -16 LUFS`，有人声段 BGM ducking `-14 dB ~ -18 dB`，无高频啸叫与爆音。
+### 2. 音频节拍提取与音轨门禁（`scripts/audio_gate.py`）
+- **A 轨 BGM 鼓点提取（Phase 1）**：
+  ```powershell
+  python <skill>/scripts/audio_gate.py beats assets/bgm.mp3 --fps 30 --out src/beats.ts
+  ```
+  自动基于短时能量与频谱通量估算 BPM，生成符合 `contracts.md` 的 `src/beats.ts`（含 `beat` / `downbeat` / `drop` 帧号与秒数）。
+- **成片/音轨质检（Phase 5，含中文配音或 BGM 均必过）**：
+  ```powershell
+  python <skill>/scripts/audio_gate.py check out/final.mp4
+  ```
+  - **响度与峰值**：K-weighted 集成响度目标 `-14 LUFS ~ -16 LUFS`（`-18 ~ -11 LUFS` 可接受，超出给黄/红灯），True Peak `<= -0.5 dBFS`（防削波爆音）。
+  - **死寂静音检查**：检测中段连续 `>= 2.0s` 低于 `-55 dBFS` 的异常静音区间并报起止时间码。
+  - **高频啸叫检查**：检测 `8kHz–16kHz` 高频能量异常占比（拦截劣质 AI TTS 刺耳啸叫）。
+- **中文口播额外核对**：战国/古地名/将领多音字提前在 TTS 文本层映射；Whisper 词级时间戳对齐切点误差 `< 0.25s`；有人声段 BGM ducking `-14 dB ~ -18 dB`。
 
-### 3. Phase 5 成片量化门禁（`scripts/film_gate.py`）
+### 3. Phase 5 成片视觉量化门禁（`scripts/film_gate.py`）
 运行：
 ```powershell
 python <skill>/scripts/film_gate.py out/final.mp4 --track B --out qa/contact-sheet.jpg
 ```
+> **长片性能优化**：`film_gate.py` 使用 `ffmpeg` `stdout` 管道流式分块 + 纯 `numpy` 向量化计算（**零 GB 级临时文件落盘**，26 分钟长片也能在数十秒内低内存扫完），并在 4×3 接触表上渲染 `22px` 高清等宽时间码水印。
+
 按赛道采用差异化标尺（同时测量全屏大幅动感 `fast_ratio` 与适配稳镜头地图的局部有效变化 `active_ratio`）：
 - **Gate 1（动感与活跃度）**：
   - **A 轨（强卡点燃剪）**：`fast_ratio >= 0.045` 或 `active_ratio >= 0.55` 绿灯；`fast_ratio < 0.015` 且 `active_ratio < 0.25` 红灯。
@@ -68,7 +80,11 @@ python <skill>/scripts/film_gate.py out/final.mp4 --track B --out qa/contact-she
   - **D 轨（软件 UI 伪纪录片）**：`active_ratio >= 0.25` 绿灯；`active_ratio < 0.10` 红灯。
 - **Gate 2（中段连续空画面 `blank_run_s`）**：全赛道 `< 0.30s` 绿灯；`>= 0.30s` 红灯并打印具体起止时间码。
 - **Gate 3（AI 味紫蓝占比 `blue_purple_share`）**：仅检测高饱和紫蓝区间（Hue `235°–300°`, `Sat >= 0.35`, `Val 0.10–0.90`，自动放行深海海军蓝底图）。`< 0.15` 绿灯，`0.15–0.35` 黄灯，`>= 0.35` 红灯（科幻/星空题材可传 `--allow-blue-purple "<理由>"` 降为黄灯）。
-- **Gate 4（4×3 带时间码接触表 + 16:9 封面验收 + 独立盲审）**：
-  - `film_gate.py` 自动读取视频真实总时长，在 `[3%, 97%]` 区间等分 12 帧并叠加左上角时间码水印生成 `qa/contact-sheet.jpg`；
+- **Gate 4（4×3 高清时间码接触表 + 16:9 封面验收 + 独立盲审）**：
+  - `film_gate.py` 自动读取视频真实总时长，在 `[3%, 97%]` 区间等分 12 帧并叠加 `22px` 高清时间码生成 `qa/contact-sheet.jpg`；
   - 同步导出 1 张 `1920×1080` 封面图 `qa/cover.jpg`，检验缩略图缩小到手机列表尺寸（`320px` 宽）时，**主标题 `<= 8` 字大号高亮 + 核心视觉冲突物（地图/箭头/印章）是否一眼可读**；
-  - 将接触表、封面图（均用绝对路径）、`storyboard.md` 与门禁输出交给独立盲审代理写入 `qa/review.md`。
+  - 将接触表、封面图（均用绝对路径）、`storyboard.md` 与音画门禁输出交给独立盲审代理写入 `qa/review.md`。
+
+### 4. 长片渲染提速指南（C 轨 `scripts/render_cdp.mjs`）
+- **防丢 HUD 默认保护**：自动探测页面除 `<canvas>` 外是否有可见 HTML/SVG 叠层；若有叠层自动走 `Page.captureScreenshot`（纯画布可加 `--canvas-only` 开启最高速直采）。
+- **多进程分片并行**：8–26 分钟长片加 `--workers 4`（按本机 CPU 核心数选 2–6），自动切片并发编码后再 `ffmpeg -f concat -c copy` 无损合并并混音；可配合 `--settle-frames 1`（纯同步 Canvas 可设 `0`）与 `--image-format jpeg`（高速预览版）进一步提速。

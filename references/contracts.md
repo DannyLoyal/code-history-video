@@ -160,8 +160,15 @@ declare global {
     __DURATION__: number;
     /** 确定性跳转并完成该时刻画面绘制（支持 async，如等待 MapLibre idle） */
     __SEEK__: (sec: number) => void | Promise<void>;
-    /** 可选：指定直采的 Canvas 元素；未提供或加 --screenshot 时改用 CDP 整页截图 */
+    /** 可选：指定直采的 Canvas 元素 */
     __canvas?: HTMLCanvasElement;
+    /**
+     * 可选：抓帧模式声明（默认 'auto'）
+     * - 'auto'：检测到 Canvas 以外存在可见 HTML/SVG 叠层 HUD 时自动走 CDP 视口截图（防止丢 HUD），仅纯画布走 Canvas 直采
+     * - 'screenshot'：强制走 CDP 完整视口截图（推荐 Canvas + HTML HUD / MapLibre 混合页）
+     * - 'canvas'：强制走 Canvas 2D 直采 PNG（纯画布高速模式）
+     */
+    __CAPTURE_MODE__?: 'auto' | 'screenshot' | 'canvas';
   }
 }
 ```

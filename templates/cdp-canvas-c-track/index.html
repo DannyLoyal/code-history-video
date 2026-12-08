@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>C 轨 · 离线战情沙盘示意</title>
+  <style>
+    * {box-sizing: border-box;}
+    html, body {margin: 0; width: 100%; height: 100%; overflow: hidden; background: #081422;}
+    #stage {position: absolute; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden;}
+    #map-canvas {position: absolute; inset: 0; width: 1920px; height: 1080px;}
+    #hud {position: absolute; inset: 0 0 110px; pointer-events: none; color: var(--textPrimary); font-family: var(--font-body);}
+    .panel {background: var(--hudBg); border: 1px solid var(--coastline); border-radius: 8px;}
+    .eyebrow {font-size: var(--hudLabelPx); letter-spacing: .12em; color: var(--primaryFaction);}
+    #intel {position: absolute; top: 48px; left: 72px; width: 490px; padding: 28px 30px; border-top: 3px solid var(--primaryFaction);}
+    h1 {font-family: var(--font-display); font-size: var(--titlePx); line-height: 1.2; margin: 20px 0 14px; letter-spacing: -.03em;}
+    .sub {font-size: var(--subtitlePx); color: var(--textMuted); line-height: 1.5;}
+    .rule {border: 0; border-top: 1px solid var(--coastline); margin: 24px 0;}
+    dl {margin: 0;}
+    .row {display: flex; justify-content: space-between; gap: 14px; margin: 20px 0; font-size: 22px;}
+    dt {color: var(--textMuted);}
+    dd {margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums;}
+    #phase {font-size: 27px; color: var(--primaryFaction); margin: 0 0 16px;}
+    #progress-track {height: 8px; background: var(--landBase); overflow: hidden; border-radius: 4px;}
+    #progress-fill {height: 100%; width: 0%; background: var(--primaryFaction);}
+    .constraint {margin: 22px 0 0; font-size: 22px; line-height: 1.6; border-left: 3px solid var(--accent); padding-left: 14px;}
+    #camera {position: absolute; right: 72px; top: 48px; min-width: 310px; text-align: right; padding: 22px 24px; font-family: var(--font-mono); font-variant-numeric: tabular-nums;}
+    #zoom {font-size: 28px; margin-bottom: 14px;}
+    #scale-caption {font-size: 18px; color: var(--textMuted);}
+    #scale-bar {height: 11px; border: 2px solid var(--textPrimary); border-top: 0; margin: 9px 0 0 auto;}
+    #map-caption {position: absolute; top: 270px; left: 650px; font-size: 20px; letter-spacing: .18em; color: var(--textMuted);}
+    #situation {position: absolute; right: 72px; bottom: 150px; padding: 18px 24px; font-size: 23px;}
+    #citation {position: absolute; left: 72px; right: 72px; bottom: 22px; display: flex; justify-content: center;}
+    #citation span {padding: 13px 28px; border-radius: 40px; border: 1px solid var(--coastline); background: var(--hudBg); font-size: var(--realityPx); line-height: 1.4;}
+    #boot-error {position: absolute; left: 72px; top: 700px; color: var(--textPrimary, #e8eef5); font: 24px sans-serif; max-width: 1000px;}
+  </style>
+  <script>
+    window.__ready = false;
+    window.__CAPTURE_MODE__ = 'auto';
+    window.addEventListener('error', function (event) {
+      window.__bootFailed = event.message || '脚本资源加载失败';
+      var box = document.getElementById('boot-error');
+      if (box) box.textContent = window.__bootFailed;
+    }, true);
+    window.addEventListener('unhandledrejection', function (event) {
+      window.__bootFailed = String(event.reason || '初始化失败');
+    });
+  </script>
+  <script defer src="src/theme.js"></script>
+  <script defer src="src/engine.js"></script>
+</head>
+<body>
+  <main id="stage">
+    <canvas id="map-canvas" width="1920" height="1080" aria-label="无国界示意地形与动态战线"></canvas>
+    <section id="hud" aria-label="HTML 战情情报叠层">
+      <aside id="intel" class="panel">
+        <div class="eyebrow">C 轨 / 壹 · 海岸推进</div>
+        <h1>补给决定边界</h1>
+        <div class="sub">OFFLINE TACTICAL SANDBOX<br>8 秒确定性演示 · 无现代国界</div>
+        <hr class="rule">
+        <dl>
+          <div class="row"><dt>推演时间</dt><dd id="clock">T+00.00</dd></div>
+          <div class="row"><dt>推进距离</dt><dd id="distance">0 KM</dd></div>
+          <div class="row"><dt>补给可用</dt><dd id="supply">100%</dd></div>
+        </dl>
+        <hr class="rule">
+        <p id="phase">建立补给线</p>
+        <div id="progress-track" role="progressbar" aria-label="推演进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+        <p class="constraint">制约：推进越远，补给越少。<br>军标采用 APP-6 基本形，非完整编码。</p>
+      </aside>
+      <aside id="camera" class="panel">
+        <div id="zoom">缩放 ×1.00</div>
+        <div id="scale-caption">中心纬度 30.0° · 1000 KM</div>
+        <div id="scale-bar"></div>
+      </aside>
+      <div id="map-caption">COASTAL SECTOR / SCHEMATIC ONLY</div>
+      <div id="situation" class="panel">友方步兵 × 装甲 / 红方防线</div>
+      <footer id="citation"><span>现实：此为虚构推演；示意轮廓、军标与距离不代表真实战役。</span></footer>
+    </section>
+    <div id="boot-error" role="alert"></div>
+  </main>
+</body>
+</html>

@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
 const HELP = `Usage:
@@ -18,36 +17,49 @@ const HELP = `Usage:
   --crf <number>        x264 CRF 0..51 (default: 16)
   --from <sec>          First video time, inclusive (default: 0)
   --to <sec>            End time, exclusive (default: page duration)
-  --stills "1.0,5.5"    Export PNGs at these absolute page times instead of MP4
+  --stills "1.0,5.5"    Export still images at these absolute page times instead of MP4
   --audio <wav>         Audio relative to project; trimmed from --from
   --width <pixels>      Viewport/output width (default: 1920)
   --height <pixels>     Viewport/output height (default: 1080)
   --screenshot         Force CDP screenshot (DOM / WebGL / mixed pages)
+  --canvas-only        Force canvas direct capture (mutually exclusive with --screenshot)
+  --settle-frames <n>  Extra requestAnimationFrame waits: 0, 1 or 2 (default: 1)
+  --image-format <fmt> png or jpeg for both capture and encoder input (default: png)
+  --jpeg-quality <n>   JPEG quality 1..100 (default: 92)
+  --workers <n>        Parallel Chrome/encoder workers for video (default: 1)
   --chrome <path>       Override Chrome/Edge (then CHROME_PATH, shared bin, scan)
   --ffmpeg <path>       Override FFmpeg (then FFMPEG_PATH, shared bin, PATH, scan)
   --help               Print help without starting any process
 
 Page contract: __ready, optional __bootFailed, __SEEK__(t), __DURATION__.
 Legacy: __ready, prepare(t), renderFrame(t), __total. Optional __canvas for 2D.
+Capture declaration: __CAPTURE_MODE__ = 'auto' (default), 'screenshot' or 'canvas'.
+Still extensions follow --image-format (.png / .jpg); CLI capture flags override the page.
 `;
 
-function parseArgs(argv) {
-  const args = { project: process.cwd(), entry: 'index.html', fps: 30, crf: 16, from: 0, to: null, width: 1920, height: 1080, screenshot: false };
-  const values = new Set(['project', 'out', 'entry', 'fps', 'crf', 'from', 'to', 'stills', 'audio', 'width', 'height', 'chrome', 'ffmpeg']);
+export function parseArgs(argv) {
+  const args = { project: process.cwd(), entry: 'index.html', fps: 30, crf: 16, from: 0, to: null, width: 1920, height: 1080, screenshot: false, 'canvas-only': false, 'settle-frames': 1, 'image-format': 'png', 'jpeg-quality': 92, workers: 1 };
+  const values = new Set(['project', 'out', 'entry', 'fps', 'crf', 'from', 'to', 'stills', 'audio', 'width', 'height', 'chrome', 'ffmpeg', 'settle-frames', 'image-format', 'jpeg-quality', 'workers']);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
     if (argv[i] === '--screenshot') { args.screenshot = true; continue; }
+    if (argv[i] === '--canvas-only') { args['canvas-only'] = true; continue; }
     if (!argv[i].startsWith('--') || !values.has(key)) throw new Error(`Unknown argument: ${argv[i]}`);
     if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`Missing value for --${key}`);
     args[key] = argv[++i];
   }
   if (!args.out) throw new Error('--out is required (see --help)');
-  for (const key of ['fps', 'crf', 'from', 'width', 'height', ...(args.to === null ? [] : ['to'])]) {
+  if (args.screenshot && args['canvas-only']) throw new Error('--screenshot and --canvas-only are mutually exclusive');
+  for (const key of ['fps', 'crf', 'from', 'width', 'height', 'settle-frames', 'jpeg-quality', 'workers', ...(args.to === null ? [] : ['to'])]) {
     args[key] = Number(args[key]);
     if (!Number.isFinite(args[key])) throw new Error(`--${key} must be finite`);
   }
   if (args.fps <= 0 || args.from < 0 || (args.to !== null && args.to <= args.from)) throw new Error('Require fps > 0 and 0 <= from < to');
   if (args.crf < 0 || args.crf > 51) throw new Error('--crf must be between 0 and 51');
+  if (![0, 1, 2].includes(args['settle-frames'])) throw new Error('--settle-frames must be 0, 1 or 2');
+  if (!['png', 'jpeg'].includes(args['image-format'])) throw new Error('--image-format must be png or jpeg');
+  if (!Number.isInteger(args['jpeg-quality']) || args['jpeg-quality'] < 1 || args['jpeg-quality'] > 100) throw new Error('--jpeg-quality must be an integer 1..100');
+  if (!Number.isSafeInteger(args.workers) || args.workers < 1) throw new Error('--workers must be a positive safe integer');
   if (![args.width, args.height].every(n => Number.isInteger(n) && n > 0)) throw new Error('Width and height must be positive integers');
   if (args.stills !== undefined) {
     const parts = args.stills.split(',');
@@ -125,7 +137,7 @@ function findRemotionFfmpeg(projectDir, exeName) {
   }
   return null;
 }
-function discover(kind, args) {
+export function discover(kind, args) {
   const chrome = kind === 'chrome';
   const chromeBin = process.platform === 'win32' ? 'chrome-headless-shell.exe' : 'chrome-headless-shell';
   const ffmpegBin = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
@@ -280,11 +292,64 @@ async function writePipe(state, buffer) {
   const stream = state.child.stdin;
   if (stream.destroyed) throw new Error(`FFmpeg input closed\n${state.tail}`);
   if (!stream.write(buffer)) {
-    await Promise.race([
-      once(stream, 'drain'),
-      state.completion.then(() => { throw new Error(`FFmpeg stopped while writing\n${state.tail}`); }),
-    ]);
+    await new Promise((resolve, reject) => {
+      const cleanup = () => { stream.off('drain', drained); stream.off('error', failed); state.child.off('close', closed); };
+      const drained = () => { cleanup(); resolve(); };
+      const failed = error => { cleanup(); reject(error); };
+      const closed = () => failed(new Error(`FFmpeg stopped while writing\n${state.tail}`));
+      stream.once('drain', drained); stream.once('error', failed); state.child.once('close', closed);
+    });
   }
+}
+
+// Runs inside the page. Inspect direct text, painted boxes, media and pseudo-elements;
+// do not count transparent layout containers merely because a descendant has text.
+export function detectCaptureMode(forceScreenshot, forceCanvas) {
+  const declared = window.__CAPTURE_MODE__ ?? 'auto';
+  if (!['auto', 'screenshot', 'canvas'].includes(declared)) throw new Error('Invalid window.__CAPTURE_MODE__');
+  if (forceScreenshot) return { screenshot: true, overlay: false };
+  if (forceCanvas) return { screenshot: false, overlay: false };
+  if (declared !== 'auto') return { screenshot: declared === 'screenshot', overlay: false };
+  const canvases = [...document.querySelectorAll('canvas')];
+  const target = window.__canvas || (canvases.length === 1 ? canvases[0] : null);
+  const transparent = color => !color || color === 'transparent' || /^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(color) || /\/\s*0(?:\.0+)?\s*\)$/.test(color);
+  const visible = element => {
+    const box = element.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0 || box.right <= 0 || box.bottom <= 0 || box.left >= innerWidth || box.top >= innerHeight) return false;
+    // Visibility can be overridden by a child; display and group opacity cannot.
+    if (['hidden', 'collapse'].includes(getComputedStyle(element).visibility)) return false;
+    for (let current = element; current; current = current.parentElement) {
+      const style = getComputedStyle(current);
+      if (style.display === 'none' || Number(style.opacity) === 0 || style.contentVisibility === 'hidden') return false;
+    }
+    return true;
+  };
+  const painted = style => !transparent(style.backgroundColor) || style.backgroundImage !== 'none' ||
+    ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(style[`border${side}Width`]) > 0 &&
+      !['none', 'hidden'].includes(style[`border${side}Style`]) && !transparent(style[`border${side}Color`]));
+  for (const element of document.querySelectorAll('body, body *')) {
+    if (element === target || !visible(element)) continue;
+    if (['SCRIPT', 'STYLE', 'LINK', 'META', 'TEMPLATE'].includes(element.tagName)) continue;
+    if (['CANVAS', 'svg', 'SVG', 'IMG', 'VIDEO', 'IFRAME', 'OBJECT'].includes(element.tagName)) return { screenshot: true, overlay: true };
+    const style = getComputedStyle(element);
+    const text = [...element.childNodes].some(node => node.nodeType === 3 && node.textContent.trim());
+    if (text || (element !== document.body && painted(style))) return { screenshot: true, overlay: true };
+    for (const pseudo of ['::before', '::after']) {
+      const ps = getComputedStyle(element, pseudo);
+      if (ps.content && !['none', 'normal'].includes(ps.content) && ps.display !== 'none' && ps.visibility !== 'hidden' && Number(ps.opacity) !== 0 &&
+          (!['""', "''"].includes(ps.content) || painted(ps))) return { screenshot: true, overlay: true };
+    }
+  }
+  return { screenshot: false, overlay: false };
+}
+
+export function splitFrames(count, workers) {
+  if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(workers) || workers < 1 || workers > count) throw new Error('Invalid frame partition');
+  const total = BigInt(count), divisions = BigInt(workers);
+  return Array.from({ length: workers }, (_, i) => {
+    const start = Number(BigInt(i) * total / divisions);
+    return { start, count: Number(BigInt(i + 1) * total / divisions) - start };
+  });
 }
 
 async function main() {
@@ -294,27 +359,41 @@ async function main() {
   const ffmpegPath = args.stills ? null : discover('ffmpeg', args);
   console.log(`Project: ${args.project}\nChrome: ${chromePath}${ffmpegPath ? `\nFFmpeg: ${ffmpegPath}` : ''}`);
   const abort = new AbortController();
-  let server, chrome, cdp, encoder, profile, renderTemp;
-  const errors = [];
-  const interrupt = () => {
-    abort.abort(new Error('Render interrupted'));
-    cdp?.close();
-    if (encoder && !encoder.done) encoder.child.kill();
-    if (chrome && !chrome.done) chrome.child.kill();
+  const processes = new Set(), pages = new Set(), profiles = new Set(), tasks = new Set();
+  let server, renderTemp;
+  const launch = (...parameters) => {
+    abort.signal.throwIfAborted();
+    const state = startProcess(...parameters);
+    processes.add(state);
+    state.completion.then(result => {
+      if (!abort.signal.aborted && !state.expectedStop && (result.error || result.code !== 0)) {
+        interrupt(new Error(`Render subprocess failed: ${result.error?.message || result.code}\n${state.tail}`));
+      }
+    });
+    return state;
+  };
+  const interrupt = (reason = new Error('Render interrupted')) => {
+    if (!abort.signal.aborted) abort.abort(reason instanceof Error ? reason : new Error('Render interrupted'));
+    for (const page of pages) page.close();
+    for (const state of processes) if (!state.done) state.child.kill();
   };
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
-  try {
-    server = await startServer(args.project);
-    profile = fs.mkdtempSync(path.join(os.tmpdir(), 'render-cdp-chrome-'));
-    chrome = startProcess(chromePath, [
+  const openPage = async () => {
+    abort.signal.throwIfAborted();
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'render-cdp-chrome-'));
+    profiles.add(profile);
+    const chrome = launch(chromePath, [
       '--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
       `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
       '--hide-scrollbars', '--force-device-scale-factor=1', '--autoplay-policy=no-user-gesture-required',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       `--window-size=${args.width},${args.height}`, 'about:blank',
     ]);
-    cdp = await connectCDP(await devtoolsURL(profile, chrome, abort));
+    const cdp = await connectCDP(await devtoolsURL(profile, chrome, abort));
+    pages.add(cdp);
+    abort.signal.throwIfAborted();
+    const errors = [];
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: args.width, height: args.height, deviceScaleFactor: 1, mobile: false });
@@ -337,6 +416,7 @@ async function main() {
     while (true) {
       abort.signal.throwIfAborted();
       checkProcess(chrome, 'Chrome');
+      if (errors.length) throw new Error(`Page errors: ${errors.join('\n')}`);
       state = await cdp.evaluate(`({ready: window.__ready === true, failed: window.__bootFailed || null,
         modern: typeof window.__SEEK__ === 'function',
         legacy: typeof window.prepare === 'function' && typeof window.renderFrame === 'function',
@@ -348,89 +428,135 @@ async function main() {
     }
     if (!state.modern && !state.legacy) throw new Error('Missing __SEEK__(t) or legacy prepare(t) + renderFrame(t)');
     if (!Number.isFinite(state.duration) || state.duration <= 0) throw new Error('Page duration (__DURATION__ or __total) must be a finite positive number');
-    args.to ??= state.duration;
-    if (args.from >= args.to || args.to > state.duration + 1e-9) throw new Error(`Require 0 <= from < to <= page duration (${state.duration}s)`);
-    if (args.stills?.some(t => t > state.duration)) throw new Error(`Still time exceeds page duration (${state.duration}s)`);
-    console.log(`Ready: ${state.modern ? '__SEEK__' : 'legacy'} | duration ${state.duration}s | ${args.width}x${args.height} @ ${args.fps}fps`);
-    let screenshot = args.screenshot;
-    let modeLogged = false;
+    let screenshot = false, lastMode = '';
     const grab = async time => {
       abort.signal.throwIfAborted();
-      if (errors.length) throw new Error(`Page errors: ${errors.join('\n')}`);
+      checkProcess(chrome, 'Chrome');
       await cdp.evaluate(`(async () => {
         ${state.modern ? `await window.__SEEK__(${time});` : `await window.prepare(${time}); await window.renderFrame(${time});`}
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        for (let i = 0; i < ${args['settle-frames']}; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+        if (window.__bootFailed) throw new Error(window.__bootFailed);
       })()`);
+      if (errors.length) throw new Error(`Page errors: ${errors.join('\n')}`);
+      const mode = await cdp.evaluate(`(${detectCaptureMode.toString()})(${args.screenshot}, ${args['canvas-only']})`);
+      screenshot ||= mode.screenshot;
+      let data;
       if (!screenshot) {
-        const data = await cdp.evaluate(`(() => {
+        data = await cdp.evaluate(`(() => {
           const canvases = document.querySelectorAll('canvas');
           const canvas = window.__canvas || (canvases.length === 1 ? canvases[0] : null);
           try {
             if (!canvas || !canvas.width || !canvas.height || !canvas.getContext('2d')) return null;
-            const url = canvas.toDataURL('image/png');
-            return url.startsWith('data:image/png;base64,') ? url.slice(22) : null;
+            const url = canvas.toDataURL('image/${args['image-format']}', ${args['jpeg-quality'] / 100});
+            return url.startsWith('data:image/${args['image-format']};base64,') ? url.split(',')[1] : null;
           } catch { return null; }
         })()`);
-        if (data) {
-          if (!modeLogged) { console.log('Capture: Canvas 2D direct PNG'); modeLogged = true; }
-          return Buffer.from(data, 'base64');
-        }
-        screenshot = true;
-        console.log('No readable 2D canvas; falling back to CDP screenshot');
+        if (!data) { screenshot = true; console.log('No readable 2D canvas; falling back to CDP screenshot'); }
       }
-      if (!modeLogged) { console.log('Capture: CDP viewport screenshot'); modeLogged = true; }
-      const result = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false, clip: { x: 0, y: 0, width: args.width, height: args.height, scale: 1 } });
+      const label = screenshot ? 'screenshot' : 'canvas';
+      if (lastMode !== label) {
+        console.log(screenshot ? (mode.overlay ? 'Capture: CDP viewport screenshot (detected HTML/SVG overlay HUD; pass --canvas-only to force canvas direct)' : 'Capture: CDP viewport screenshot') : `Capture: Canvas 2D direct ${args['image-format'].toUpperCase()}`);
+        lastMode = label;
+      }
+      if (!screenshot) return Buffer.from(data, 'base64');
+      const result = await cdp.send('Page.captureScreenshot', {
+        format: args['image-format'], ...(args['image-format'] === 'jpeg' ? { quality: args['jpeg-quality'] } : {}),
+        fromSurface: true, captureBeyondViewport: false,
+        clip: { x: 0, y: 0, width: args.width, height: args.height, scale: 1 },
+      });
       return Buffer.from(result.data, 'base64');
     };
+    return { state, grab, cdp, chrome };
+  };
+  try {
+    server = await startServer(args.project);
+    const first = await openPage();
+    args.to ??= first.state.duration;
+    if (args.from >= args.to || args.to > first.state.duration + 1e-9) throw new Error(`Require 0 <= from < to <= page duration (${first.state.duration}s)`);
+    if (args.stills?.some(t => t > first.state.duration)) throw new Error(`Still time exceeds page duration (${first.state.duration}s)`);
+    console.log(`Ready: ${first.state.modern ? '__SEEK__' : 'legacy'} | duration ${first.state.duration}s | ${args.width}x${args.height} @ ${args.fps}fps`);
     if (args.stills) {
       fs.mkdirSync(args.out, { recursive: true });
       for (let index = 0; index < args.stills.length; index++) {
         const time = args.stills[index];
-        const target = path.join(args.out, `t${String(time).padStart(6, '0')}.png`);
-        fs.writeFileSync(target, await grab(time));
+        const extension = args['image-format'] === 'jpeg' ? 'jpg' : 'png';
+        const target = path.join(args.out, `t${String(time).padStart(6, '0')}.${extension}`);
+        fs.writeFileSync(target, await first.grab(time));
         console.log(`Still ${index + 1}/${args.stills.length} @ ${time}s -> ${target}`);
       }
     } else {
       fs.mkdirSync(path.dirname(args.out), { recursive: true });
-      renderTemp = fs.mkdtempSync(path.join(path.dirname(args.out), '.render-cdp-'));
-      const video = path.join(renderTemp, 'video.mp4');
-      encoder = startProcess(ffmpegPath, [
-        '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-f', 'image2pipe',
-        '-framerate', String(args.fps), '-c:v', 'png', '-i', 'pipe:0',
-        '-an', '-vf', `scale=${args.width}:${args.height}`, '-c:v', 'libx264', '-preset', 'medium',
-        '-crf', String(args.crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', video,
-      ], ['pipe', 'ignore', 'pipe']);
+      renderTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'render-cdp-'));
       const count = Math.max(1, Math.ceil((args.to - args.from) * args.fps - 1e-9));
+      if (!Number.isSafeInteger(count)) throw new Error('Frame count exceeds safe integer range');
+      const workers = args.workers > 1 && count >= args.workers * 2 ? args.workers : 1;
+      const slices = splitFrames(count, workers);
       const started = Date.now();
-      for (let index = 0; index < count; index++) {
-        await writePipe(encoder, await grab(args.from + index / args.fps));
-        if (index % 60 === 0 || index === count - 1) console.log(`Frame ${index + 1}/${count} | ${((Date.now() - started) / 1000).toFixed(1)}s elapsed`);
+      const renderPart = async (slice, index) => {
+        const page = index === 0 ? first : await openPage();
+        if (page.state.duration !== first.state.duration) throw new Error('Page duration differs between workers');
+        const video = path.join(renderTemp, `part_${String(index).padStart(3, '0')}.mp4`);
+        console.log(`Worker ${index + 1}/${workers}: frames [${slice.start}, ${slice.start + slice.count})`);
+        const encoder = launch(ffmpegPath, [
+          '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-f', 'image2pipe',
+          '-framerate', String(args.fps), '-c:v', args['image-format'] === 'jpeg' ? 'mjpeg' : 'png', '-i', 'pipe:0',
+          '-an', '-vf', `scale=${args.width}:${args.height}`, '-r', String(args.fps),
+          '-c:v', 'libx264', '-preset', 'medium', '-crf', String(args.crf), '-pix_fmt', 'yuv420p',
+          '-threads', '2', '-video_track_timescale', '90000', '-movflags', '+faststart', video,
+        ], ['pipe', 'ignore', 'pipe']);
+        for (let local = 0; local < slice.count; local++) {
+          abort.signal.throwIfAborted();
+          const frame = slice.start + local;
+          await writePipe(encoder, await page.grab(args.from + frame / args.fps));
+          if (local % 60 === 0 || local === slice.count - 1) console.log(`Worker ${index + 1}: ${local + 1}/${slice.count} | ${((Date.now() - started) / 1000).toFixed(1)}s elapsed`);
+        }
+        encoder.child.stdin.end();
+        await finishProcess(encoder, `FFmpeg worker ${index + 1}`);
+        page.chrome.expectedStop = true;
+        try { await page.cdp.send('Browser.close', {}, 1500); } catch { /* Chrome closes the socket. */ }
+        page.cdp.close();
+        await stopProcess(page.chrome);
+        return video;
+      };
+      const jobs = slices.map((slice, index) => {
+        const task = renderPart(slice, index).catch(error => { interrupt(error); throw error; });
+        tasks.add(task);
+        return task;
+      });
+      const parts = await Promise.all(jobs);
+      abort.signal.throwIfAborted();
+      let video = parts[0];
+      if (workers > 1) {
+        const list = path.join(renderTemp, 'concat.txt');
+        // Relative generated names keep concat safe even when the temp path has quotes.
+        fs.writeFileSync(list, parts.map(part => `file '${path.basename(part)}'`).join('\n') + '\n');
+        video = path.join(renderTemp, 'video.mp4');
+        const concat = launch(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', video]);
+        await finishProcess(concat, 'FFmpeg concat');
       }
-      encoder.child.stdin.end();
-      await finishProcess(encoder, 'FFmpeg encoder');
       if (args.audio) {
         const muxed = path.join(renderTemp, 'muxed.mp4');
-        encoder = startProcess(ffmpegPath, [
+        const mux = launch(ffmpegPath, [
           '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', video,
           '-ss', String(args.from), '-i', args.audio,
           '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k',
           '-af', 'apad', '-t', String(count / args.fps), '-movflags', '+faststart', muxed,
         ]);
-        await finishProcess(encoder, 'FFmpeg audio mux');
-        fs.renameSync(muxed, args.out);
-      } else fs.renameSync(video, args.out);
+        await finishProcess(mux, 'FFmpeg audio mux');
+        video = muxed;
+      }
+      abort.signal.throwIfAborted();
+      fs.copyFileSync(video, args.out);
     }
-    if (errors.length) throw new Error(`Page errors (${errors.length}): ${errors.join('\n')}`);
     console.log(`Done -> ${args.out}`);
+  } catch (error) {
+    throw abort.signal.aborted ? abort.signal.reason : error;
   } finally {
-    await stopProcess(encoder);
-    if (cdp) {
-      try { if (chrome && !chrome.done) await cdp.send('Browser.close', {}, 1500); } catch { /* Chrome may close its socket first. */ }
-      cdp.close();
-    }
-    await stopProcess(chrome);
+    interrupt();
+    await Promise.allSettled([...tasks]);
+    await Promise.all([...processes].map(stopProcess));
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
-    for (const directory of [profile, renderTemp].filter(Boolean)) {
+    for (const directory of [...profiles, renderTemp].filter(Boolean)) {
       try { fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
       catch (error) { console.error(`Cleanup warning: ${directory}: ${error.message}`); }
     }
@@ -439,4 +565,6 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(`ERROR: ${error.message}`); process.exitCode = 1; });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(`ERROR: ${error.message}`); process.exitCode = 1; });
+}
