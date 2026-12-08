@@ -56,13 +56,16 @@ export const mapScaleBar = (camera: MapCamera, maxPx = 190) => {
   return {km, px: km * pixelsPerKm};
 };
 
+const GRATICULE = geoGraticule10();
+
 export const MapLayer: React.FC<{
   camera: MapCamera; progress: number; pulse: number;
   land?: FeatureCollection; clipId?: string;
 }> = ({camera, progress, pulse, land = DEMO_LAND, clipId = 'land-clip'}) => {
+  const normalizedLand = React.useMemo(() => fixPolygonWinding(land), [land]);
   const projection = createProjection(camera);
   const path = geoPath(projection);
-  const coast = path(fixPolygonWinding(land)) ?? '';
+  const coast = path(normalizedLand) ?? '';
   const route = path({type: 'LineString', coordinates: [[140, 34], [155, 38], [172, 40], [-171, 39], [-150, 37], [-130, 36]]}) ?? '';
   const tip = projection([140 + 90 * progress, 36 + Math.sin(progress * Math.PI) * 4]);
   return (
@@ -74,7 +77,7 @@ export const MapLayer: React.FC<{
         </filter>
       </defs>
       <rect width={1920} height={1080} fill={theme.colors.ocean}/>
-      <path d={path(geoGraticule10()) ?? ''} fill="none" stroke={theme.colors.coastline} opacity={0.3} strokeWidth={0.8}/>
+      <path d={path(GRATICULE) ?? ''} fill="none" stroke={theme.colors.coastline} opacity={0.3} strokeWidth={0.8}/>
       <path d={coast} fill={theme.colors.landBase}/>
       <g clipPath={`url(#${clipId})`}>
         <rect x={0} y={310} width={1920 * progress} height={450} fill={theme.colors.primaryFaction} opacity={0.16 + pulse * 0.08}/>

@@ -428,7 +428,7 @@ async function main() {
     }
     if (!state.modern && !state.legacy) throw new Error('Missing __SEEK__(t) or legacy prepare(t) + renderFrame(t)');
     if (!Number.isFinite(state.duration) || state.duration <= 0) throw new Error('Page duration (__DURATION__ or __total) must be a finite positive number');
-    let screenshot = false, lastMode = '';
+    let screenshot = args.screenshot, detectedOverlay = false, lastMode = '';
     const grab = async time => {
       abort.signal.throwIfAborted();
       checkProcess(chrome, 'Chrome');
@@ -438,8 +438,13 @@ async function main() {
         if (window.__bootFailed) throw new Error(window.__bootFailed);
       })()`);
       if (errors.length) throw new Error(`Page errors: ${errors.join('\n')}`);
-      const mode = await cdp.evaluate(`(${detectCaptureMode.toString()})(${args.screenshot}, ${args['canvas-only']})`);
-      screenshot ||= mode.screenshot;
+      if (!screenshot && !args['canvas-only']) {
+        const mode = await cdp.evaluate(`(${detectCaptureMode.toString()})(false, false)`);
+        if (mode.screenshot) {
+          screenshot = true;
+          detectedOverlay = Boolean(mode.overlay);
+        }
+      }
       let data;
       if (!screenshot) {
         data = await cdp.evaluate(`(() => {
@@ -455,7 +460,7 @@ async function main() {
       }
       const label = screenshot ? 'screenshot' : 'canvas';
       if (lastMode !== label) {
-        console.log(screenshot ? (mode.overlay ? 'Capture: CDP viewport screenshot (detected HTML/SVG overlay HUD; pass --canvas-only to force canvas direct)' : 'Capture: CDP viewport screenshot') : `Capture: Canvas 2D direct ${args['image-format'].toUpperCase()}`);
+        console.log(screenshot ? (detectedOverlay ? 'Capture: CDP viewport screenshot (detected HTML/SVG overlay HUD; pass --canvas-only to force canvas direct)' : 'Capture: CDP viewport screenshot') : `Capture: Canvas 2D direct ${args['image-format'].toUpperCase()}`);
         lastMode = label;
       }
       if (!screenshot) return Buffer.from(data, 'base64');

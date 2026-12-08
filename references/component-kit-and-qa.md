@@ -55,6 +55,7 @@ python <skill>/scripts/check_timeline.py timeline.json
 - **A 轨 BGM 鼓点提取（Phase 1）**：
   ```powershell
   python <skill>/scripts/audio_gate.py beats assets/bgm.mp3 --fps 30 --out src/beats.ts
+  # 电音 / Phonk 卡点建议加 --min-bpm 105 --max-bpm 165 缩窄区间，避免锁到 0.5x / 2x 倍频
   ```
   自动基于短时能量与频谱通量估算 BPM，生成符合 `contracts.md` 的 `src/beats.ts`（含 `beat` / `downbeat` / `drop` 帧号与秒数）。
 - **成片/音轨质检（Phase 5，含中文配音或 BGM 均必过）**：

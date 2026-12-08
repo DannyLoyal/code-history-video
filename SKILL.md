@@ -2,7 +2,7 @@
 name: code-history-video
 description: "代码历史与架空历史视频全流程制作专家（v1.2）：整合 Remotion / Canvas 2D / MapLibre 双引擎、B站爆款 3+1 赛道与三档流程（Demo快速验证 / A轨快产 / 精品全流程）、开箱即用 templates/ 代码骨架、强类型数据契约、音画双门禁与并发 CDP 渲染脚本，以及按能力角色解耦的多模型分层协同流水线。"
 metadata:
-  version: "1.2.0"
+  version: "1.2.1"
   author: "DannyLoyal"
   repository: "https://github.com/DannyLoyal/code-history-video"
   distilled_from:
@@ -118,7 +118,7 @@ Phase 6 (交付与经验回流) ──► 成片 MP4 + 16:9 封面 + B站简介/
 ### 1. 本 Skill 自带脚本（零跨项目硬编码，自动探测 `ffmpeg`/`chrome`）
 - **时间轴静态门禁**：`python <skill>/scripts/check_timeline.py <timeline.json> [--json]`
 - **音频节拍提取与响度门禁**：
-  - 抽鼓点生成 `beats.ts`：`python <skill>/scripts/audio_gate.py beats <bgm.mp3|wav> --fps 30 --out src/beats.ts`
+  - 抽鼓点生成 `beats.ts`：`python <skill>/scripts/audio_gate.py beats <bgm.mp3|wav> --fps 30 --out src/beats.ts`（电音/Phonk 卡点建议加 `--min-bpm 105 --max-bpm 165` 缩窄区间，防半频/倍频误判）
   - 查成片/音轨响度、削波、静音与啸叫：`python <skill>/scripts/audio_gate.py check <video.mp4|audio.wav>`
 - **成片流式量化门禁 + 4×3 高清时间码接触表**（零大临时文件落盘）：`python <skill>/scripts/film_gate.py <video.mp4> --track <A|B|C|D> --out <qa/contact-sheet.jpg>`
 - **通用并发 CDP 高速逐帧渲染器**（自动防丢 HTML HUD + `--workers <N>` 长片分片加速）：`node <skill>/scripts/render_cdp.mjs --project <dir> --out <out.mp4> [--workers 4] [--fps 30] [--audio <wav>] [--stills "1.0,5.5"]`
